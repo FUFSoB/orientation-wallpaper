@@ -26,6 +26,7 @@
     <string name="set_wallpaper">Set wallpaper</string>
     <string name="set_wallpaper_needs_both">Choose both images first.</string>
     <string name="saving">Saving the image…</string>
+    <string name="samsung_recents_note">After changing an image or the dim, set the wallpaper again to update its picture in Recents.</string>
     <string name="footnote">Copies stay in the app, so the wallpaper remains if you delete the originals. Nothing leaves the device.</string>
     <string name="version_footer">Version %1$s</string>
     <string name="preview_portrait">Portrait wallpaper preview</string>

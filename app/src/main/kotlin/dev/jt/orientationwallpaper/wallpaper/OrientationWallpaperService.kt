@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.SurfaceHolder
 import androidx.annotation.RequiresApi
 import dev.jt.orientationwallpaper.DecodeTargets
+import dev.jt.orientationwallpaper.PixelSize
 import dev.jt.orientationwallpaper.WallpaperSettings
 import dev.jt.orientationwallpaper.WallpaperSlot
 import dev.jt.orientationwallpaper.WallpaperStore
@@ -56,7 +57,9 @@ class OrientationWallpaperService : WallpaperService() {
         private var visible = false
         private var destroyed = false
         private var listeningForDisplay = false
-        private var drawnStyle: Style? = null
+
+        /** What the surface shows. It keeps its content while hidden, so an unchanged frame can stay. */
+        private var drawnFrame: Frame? = null
         private var reportedColors: WallpaperColors? = null
         private var reportedFrom: List<Any>? = null
         private val displayManager = applicationContext.getSystemService(DisplayManager::class.java)
@@ -90,6 +93,7 @@ class OrientationWallpaperService : WallpaperService() {
                 store = store,
                 decoder = decoder,
                 targetSize = { targetFor(slot) },
+                visiblePart = { visiblePart(it) },
                 executor = executor,
                 mainHandler = mainHandler,
                 requestRedraw = { requestRedraw() },
@@ -117,18 +121,12 @@ class OrientationWallpaperService : WallpaperService() {
             super.onDestroy()
         }
 
-        override fun onSurfaceCreated(holder: SurfaceHolder) {
-            super.onSurfaceCreated(holder)
-            surfaceReady = true
-            renderers.values.forEach { it.onContentChanged() }
-            drawFrame()
-        }
-
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             surfaceReady = true
             surfaceWidth = width
             surfaceHeight = height
+            drawnFrame = null
             refreshDisplay()
             renderers.values.forEach { it.onContentChanged() }
             drawFrame()
@@ -136,6 +134,7 @@ class OrientationWallpaperService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             surfaceReady = false
+            drawnFrame = null
             super.onSurfaceDestroyed(holder)
         }
 
@@ -186,7 +185,7 @@ class OrientationWallpaperService : WallpaperService() {
         }
 
         private fun redrawIfStyleChanged() {
-            if (currentStyle() != drawnStyle) requestRedraw()
+            if (currentStyle() != drawnFrame?.style) requestRedraw()
         }
 
         private fun currentStyle(): Style {
@@ -208,6 +207,12 @@ class OrientationWallpaperService : WallpaperService() {
             surfaceHeight = surfaceHeight,
             preview = isPreview,
         )
+
+        /** A preview can be resized at any time, so it keeps the whole image. */
+        private fun visiblePart(target: PixelSize): PixelSize {
+            if (isPreview) return DecodeTargets.EVERYTHING
+            return DecodeTargets.visiblePart(target, displayWidth, displayHeight, surfaceWidth, surfaceHeight)
+        }
 
         private fun refreshDisplay() {
             val size = DisplaySizes.pixels(ownDisplayContext())
@@ -241,22 +246,26 @@ class OrientationWallpaperService : WallpaperService() {
             notifyColorsChanged()
         }
 
+        /** Draws unless the surface already shows the same thing. */
         private fun drawFrame() {
             if (!surfaceReady || destroyed) return
+            refreshDisplay()
+            val slot = wallpaperSlot(displayWidth, displayHeight, surfaceWidth, surfaceHeight)
+            val style = currentStyle()
+            val frame = Frame(slot, renderers.getValue(slot).version, style)
+            if (frame != drawnFrame) drawnFrame = if (draw(slot, style.dimAlpha)) frame else null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) reportColors(slot, style)
+        }
+
+        private fun draw(slot: WallpaperSlot, dimAlpha: Int): Boolean {
             val holder = surfaceHolder
             var canvas: Canvas? = null
+            var posted = false
             try {
-                canvas = holder.lockCanvas() ?: return
-                val width = canvas.width
-                val height = canvas.height
-                if (width <= 0 || height <= 0) return
-                refreshDisplay()
-                val slot = wallpaperSlot(displayWidth, displayHeight, width, height)
-                renderers.getValue(slot).draw(canvas, width, height)
-                val style = currentStyle()
-                if (style.dimAlpha > 0) canvas.drawDim(style.dimAlpha)
-                drawnStyle = style
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) reportColors(slot, style)
+                canvas = holder.lockCanvas() ?: return false
+                renderers.getValue(slot).draw(canvas, canvas.width, canvas.height)
+                if (dimAlpha > 0) canvas.drawDim(dimAlpha)
+                posted = true
             } catch (error: Exception) {
                 Log.e(TAG, "draw failed", error)
             } finally {
@@ -265,11 +274,15 @@ class OrientationWallpaperService : WallpaperService() {
                         holder.unlockCanvasAndPost(canvas)
                     } catch (error: Exception) {
                         Log.w(TAG, "unlock failed", error)
+                        posted = false
                     }
                 }
             }
+            return posted
         }
     }
+
+    private data class Frame(val slot: WallpaperSlot, val version: Int, val style: Style)
 
     /** Everything besides the image that decides what a frame looks like. */
     private data class Style(val settings: WallpaperSettings, val dimAlpha: Int)

@@ -68,6 +68,15 @@ data class PixelSize(val width: Int, val height: Int) {
 }
 
 /**
+ * Size of a display once turned to [rotation], given its [current] size at
+ * [currentRotation]. Rotations are `Surface.ROTATION_*`: quarter turns, 0..3.
+ */
+fun sizeAtRotation(current: PixelSize, currentRotation: Int, rotation: Int): PixelSize {
+    val quarterTurn = (currentRotation - rotation) % 2 != 0
+    return if (quarterTurn) PixelSize(current.height, current.width) else current
+}
+
+/**
  * How large to decode an orientation's bitmap.
  *
  * The live wallpaper decodes toward the full display so a later rotation still
@@ -76,6 +85,26 @@ data class PixelSize(val width: Int, val height: Int) {
  */
 object DecodeTargets {
     const val MAX_EDGE = 4096
+
+    /** Trims nothing that [MAX_EDGE] allows. */
+    val EVERYTHING = PixelSize(MAX_EDGE, MAX_EDGE)
+
+    /**
+     * How much of a bitmap decoded for [target] can ever be on screen. A surface
+     * that is not the size of the display shows a different crop of it, so then
+     * everything is kept.
+     */
+    fun visiblePart(
+        target: PixelSize,
+        displayWidth: Int,
+        displayHeight: Int,
+        surfaceWidth: Int,
+        surfaceHeight: Int,
+    ): PixelSize {
+        val display = oriented(WallpaperSlot.PORTRAIT, displayWidth, displayHeight)
+        val surface = oriented(WallpaperSlot.PORTRAIT, surfaceWidth, surfaceHeight)
+        return if (surface == display) target else EVERYTHING
+    }
 
     fun forSlot(
         slot: WallpaperSlot,

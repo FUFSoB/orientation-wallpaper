@@ -12,13 +12,15 @@ There are no Google Play Services, Firebase, or Play Billing dependencies. Image
 2. Choose a portrait image and a landscape image. **Use one image for both** copies a single pick into both slots.
 3. Tap **Set wallpaper**. Android opens the system live-wallpaper confirm screen for this app.
 
-The copies stay in the app, so deleting the originals does not clear the wallpaper. PNG, JPEG, WebP, AVIF, and HEIC/HEIF are accepted. AVIF and HEIC only decode on Android versions that include those decoders. The bitmap is scaled down until it just covers the screen, trimmed around the center if a side is still longer than 4096px, and drawn center-cropped, so it fills the display without stretching.
+The copies stay in the app, so deleting the originals does not clear the wallpaper. PNG, JPEG, WebP, AVIF, and HEIC/HEIF are accepted. AVIF and HEIC only decode on Android versions that include those decoders. The bitmap is scaled down until it just covers the screen, trimmed around the center to the part that is visible (never more than 4096px per side), and drawn center-cropped, so it fills the display without stretching.
 
 The app also has settings for how the wallpaper works with the rest of the system:
 
 - **Dim the wallpaper**: off, in dark mode (the default), or always, with an adjustable strength. It keeps white text readable on bright images.
 - **Text color** (Android 12 and newer): automatic, white, or dark. Automatic asks for dark text when white would be unreadable on most of the visible image. The launcher and lock screen decide whether to follow it.
 - **System theme colors** (Android 12 and newer): whether they come from the portrait or the landscape image. Either way they do not change on rotation.
+
+On Samsung devices the app also gives One UI a picture of the wallpaper for the desktops at the top of Recents, which are otherwise blank with a live wallpaper. One UI keeps that picture until a wallpaper is set, so tap **Set wallpaper** again after changing an image or the dim.
 
 Changing the images reloads a wallpaper that is already set. The service is direct-boot aware and reads device-protected storage, so the images are available on the lock screen.
 

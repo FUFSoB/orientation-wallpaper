@@ -167,7 +167,7 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 PixelSize(960, 720)
             }
-            decoder.decode(file, target)
+            decoder.decode(file, target, keep = target)
         } catch (error: Exception) {
             Log.w(TAG, "preview failed for $slot", error)
             null

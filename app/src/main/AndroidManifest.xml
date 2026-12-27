@@ -37,5 +37,13 @@
                 android:name="android.service.wallpaper"
                 android:resource="@xml/wallpaper" />
         </service>
+
+        <!-- Only the system holds BIND_WALLPAPER, so other apps cannot read the images. -->
+        <provider
+            android:name=".wallpaper.SamsungThumbnailProvider"
+            android:authorities="${applicationId}.provider.sepwallpaper"
+            android:directBootAware="true"
+            android:exported="true"
+            android:permission="android.permission.BIND_WALLPAPER" />
     </application>
 </manifest>

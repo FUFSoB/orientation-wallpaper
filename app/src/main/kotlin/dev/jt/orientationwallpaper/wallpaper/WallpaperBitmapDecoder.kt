@@ -26,26 +26,27 @@ import java.io.IOException
  * bounded whatever the shape of the source.
  */
 class WallpaperBitmapDecoder {
-    fun decode(file: File, target: PixelSize): Bitmap {
+    /** [keep] is the part around the center that matters; see [DecodePlan.cover]. */
+    fun decode(file: File, target: PixelSize, keep: PixelSize = DecodeTargets.EVERYTHING): Bitmap {
         try {
-            return decodeInternal(file, target)
+            return decodeInternal(file, target, keep)
         } catch (oom: OutOfMemoryError) {
             throw IOException("Not enough memory to decode ${file.name}", oom)
         }
     }
 
-    private fun decodeInternal(file: File, target: PixelSize): Bitmap {
+    private fun decodeInternal(file: File, target: PixelSize, keep: PixelSize): Bitmap {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 return decodeResilient { extraSample ->
-                    decodeWithImageDecoder(file, target, extraSample)
+                    decodeWithImageDecoder(file, target, keep, extraSample)
                 }
             } catch (error: IOException) {
                 Log.w(TAG, "ImageDecoder failed for ${file.name}; trying BitmapFactory", error)
             }
         }
         return decodeResilient { extraSample ->
-            decodeWithBitmapFactory(file, target, extraSample)
+            decodeWithBitmapFactory(file, target, keep, extraSample)
         }
     }
 
@@ -64,11 +65,16 @@ class WallpaperBitmapDecoder {
     }
 
     @SuppressLint("NewApi")
-    private fun decodeWithImageDecoder(file: File, target: PixelSize, extraSample: Int): Bitmap {
+    private fun decodeWithImageDecoder(
+        file: File,
+        target: PixelSize,
+        keep: PixelSize,
+        extraSample: Int,
+    ): Bitmap {
         val source = ImageDecoder.createSource(file)
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val plan = planFor(info.size.width, info.size.height, target, extraSample)
+            val plan = planFor(info.size.width, info.size.height, target, keep, extraSample)
             decoder.setTargetSize(plan.scaledWidth, plan.scaledHeight)
             decoder.crop = Rect(
                 plan.cropLeft,
@@ -79,7 +85,12 @@ class WallpaperBitmapDecoder {
         }
     }
 
-    private fun decodeWithBitmapFactory(file: File, target: PixelSize, extraSample: Int): Bitmap {
+    private fun decodeWithBitmapFactory(
+        file: File,
+        target: PixelSize,
+        keep: PixelSize,
+        extraSample: Int,
+    ): Bitmap {
         val orientation = readExifOrientation(file)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
@@ -91,6 +102,7 @@ class WallpaperBitmapDecoder {
             srcWidth = if (swapsAxes) bounds.outHeight else bounds.outWidth,
             srcHeight = if (swapsAxes) bounds.outWidth else bounds.outHeight,
             target = target,
+            keep = keep,
             extraSample = extraSample,
         )
         val sample = SampleSize.forOriented(
@@ -111,12 +123,18 @@ class WallpaperBitmapDecoder {
     }
 
     /** [extraSample] shrinks the result further after an out-of-memory failure. */
-    private fun planFor(srcWidth: Int, srcHeight: Int, target: PixelSize, extraSample: Int): DecodePlan {
+    private fun planFor(
+        srcWidth: Int,
+        srcHeight: Int,
+        target: PixelSize,
+        keep: PixelSize,
+        extraSample: Int,
+    ): DecodePlan {
         return DecodePlan.cover(
             srcWidth = srcWidth,
             srcHeight = srcHeight,
             target = PixelSize(target.width / extraSample, target.height / extraSample),
-            maxEdge = DecodeTargets.MAX_EDGE / extraSample,
+            keep = PixelSize(keep.width / extraSample, keep.height / extraSample),
         )
     }
 

@@ -153,4 +153,24 @@ class OrientationTest {
         )
         assertEquals(PixelSize(4096, 1024), landscape)
     }
+
+    @Test
+    fun trimsToTheScreenOnlyWhenTheSurfaceMatchesIt() {
+        val target = PixelSize(1080, 2400)
+        assertEquals(target, DecodeTargets.visiblePart(target, 1080, 2400, 1080, 2400))
+        // Mid-rotation the surface can still have the previous orientation.
+        assertEquals(target, DecodeTargets.visiblePart(target, 1080, 2400, 2400, 1080))
+        assertEquals(DecodeTargets.EVERYTHING, DecodeTargets.visiblePart(target, 1080, 2400, 2160, 2400))
+        assertEquals(DecodeTargets.EVERYTHING, DecodeTargets.visiblePart(target, 1080, 2400, 0, 0))
+    }
+
+    @Test
+    fun turnsTheDisplayToTheRequestedRotation() {
+        val tablet = PixelSize(2800, 1752)
+        assertEquals(tablet, sizeAtRotation(tablet, currentRotation = 0, rotation = 0))
+        assertEquals(tablet, sizeAtRotation(tablet, currentRotation = 0, rotation = 2))
+        assertEquals(PixelSize(1752, 2800), sizeAtRotation(tablet, currentRotation = 0, rotation = 1))
+        assertEquals(PixelSize(1752, 2800), sizeAtRotation(tablet, currentRotation = 0, rotation = 3))
+        assertEquals(tablet, sizeAtRotation(PixelSize(1752, 2800), currentRotation = 3, rotation = 0))
+    }
 }

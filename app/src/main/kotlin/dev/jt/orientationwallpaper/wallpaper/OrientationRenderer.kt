@@ -16,6 +16,9 @@ interface OrientationRenderer {
     /** Colors of the content [draw] shows, or null before it is loaded and on API 26. */
     val colors: ImageColors?
 
+    /** Changes whenever [draw] would give a different picture on the same canvas. */
+    val version: Int
+
     fun draw(canvas: Canvas, surfaceWidth: Int, surfaceHeight: Int)
 
     /** The stored image, or the size it should be decoded at, may have changed. */

@@ -1,5 +1,6 @@
 package dev.jt.orientationwallpaper.ui
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -209,6 +210,13 @@ fun WallpaperScreen(viewModel: WallpaperViewModel = viewModel()) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+                    Text(
+                        text = stringResource(R.string.samsung_recents_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Text(
