@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.jt.orientationwallpaper.BuildConfig
+import dev.jt.orientationwallpaper.DimMode
 import dev.jt.orientationwallpaper.ImageFormats
 import dev.jt.orientationwallpaper.R
 import dev.jt.orientationwallpaper.wallpaper.WallpaperChooser
@@ -56,6 +61,10 @@ fun WallpaperScreen(viewModel: WallpaperViewModel = viewModel()) {
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     var chooserFailed by remember { mutableStateOf(false) }
+    /** Strength under the user's finger while the slider moves, else null. */
+    var dimPreview by remember { mutableStateOf<Int?>(null) }
+    val previewAlpha = dimPreview?.let { state.settings.copy(dimMode = DimMode.ALWAYS, dimPercent = it).dimAlpha(true) }
+        ?: state.settings.dimAlpha(nightMode = isSystemInDarkTheme())
     val message = state.message
     val messageText = message?.let { stringResource(it.stringRes()) }
     val chooserText = stringResource(R.string.error_chooser)
@@ -126,6 +135,7 @@ fun WallpaperScreen(viewModel: WallpaperViewModel = viewModel()) {
                                 chooseLabel = stringResource(R.string.choose_portrait),
                                 previewDescription = stringResource(R.string.preview_portrait),
                                 slot = state.portrait,
+                                dimAlpha = previewAlpha,
                                 enabled = !state.busy,
                                 aspect = 3f / 4f,
                                 onChoose = { pickPortrait.launch(ImageFormats.pickerMimeTypes) },
@@ -136,6 +146,7 @@ fun WallpaperScreen(viewModel: WallpaperViewModel = viewModel()) {
                                 chooseLabel = stringResource(R.string.choose_landscape),
                                 previewDescription = stringResource(R.string.preview_landscape),
                                 slot = state.landscape,
+                                dimAlpha = previewAlpha,
                                 enabled = !state.busy,
                                 aspect = 4f / 3f,
                                 onChoose = { pickLandscape.launch(ImageFormats.pickerMimeTypes) },
@@ -149,6 +160,7 @@ fun WallpaperScreen(viewModel: WallpaperViewModel = viewModel()) {
                                 chooseLabel = stringResource(R.string.choose_portrait),
                                 previewDescription = stringResource(R.string.preview_portrait),
                                 slot = state.portrait,
+                                dimAlpha = previewAlpha,
                                 enabled = !state.busy,
                                 aspect = 3f / 4f,
                                 onChoose = { pickPortrait.launch(ImageFormats.pickerMimeTypes) },
@@ -158,6 +170,7 @@ fun WallpaperScreen(viewModel: WallpaperViewModel = viewModel()) {
                                 chooseLabel = stringResource(R.string.choose_landscape),
                                 previewDescription = stringResource(R.string.preview_landscape),
                                 slot = state.landscape,
+                                dimAlpha = previewAlpha,
                                 enabled = !state.busy,
                                 aspect = 4f / 3f,
                                 onChoose = { pickLandscape.launch(ImageFormats.pickerMimeTypes) },
@@ -172,6 +185,12 @@ fun WallpaperScreen(viewModel: WallpaperViewModel = viewModel()) {
                 ) {
                     Text(stringResource(R.string.same_image))
                 }
+                SettingsCard(
+                    settings = state.settings,
+                    enabled = !state.busy,
+                    onDimPreview = { dimPreview = it },
+                    onChange = viewModel::updateSettings,
+                )
                 Button(
                     onClick = {
                         if (!WallpaperChooser.launch(context)) chooserFailed = true
@@ -213,6 +232,7 @@ private fun SlotCard(
     chooseLabel: String,
     previewDescription: String,
     slot: SlotUi,
+    dimAlpha: Int,
     enabled: Boolean,
     aspect: Float,
     onChoose: () -> Unit,
@@ -237,6 +257,7 @@ private fun SlotCard(
             }
             PreviewImage(
                 slot = slot,
+                dimAlpha = dimAlpha,
                 description = previewDescription,
                 aspect = aspect,
             )
@@ -252,7 +273,7 @@ private fun SlotCard(
 }
 
 @Composable
-private fun PreviewImage(slot: SlotUi, description: String, aspect: Float) {
+private fun PreviewImage(slot: SlotUi, dimAlpha: Int, description: String, aspect: Float) {
     val preview = slot.preview
     val image = remember(preview) { preview?.asImageBitmap() }
     Box(
@@ -269,6 +290,7 @@ private fun PreviewImage(slot: SlotUi, description: String, aspect: Float) {
                 contentDescription = description,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+                colorFilter = ColorFilter.tint(Color.Black.copy(alpha = dimAlpha / 255f), BlendMode.SrcAtop),
             )
         } else {
             Text(

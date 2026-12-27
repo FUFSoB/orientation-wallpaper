@@ -2,7 +2,9 @@ package dev.jt.orientationwallpaper.wallpaper
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.os.Build
 import android.os.Handler
 import android.util.Log
 import dev.jt.orientationwallpaper.CropMath
@@ -27,17 +29,29 @@ class StaticImageRenderer(
 ) : OrientationRenderer {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var bitmap: Bitmap? = null
-    private var loadedKey: String? = null
+
+    override var colors: ImageColors? = null
+        private set
+
+    /** Key of the newest request, whether it is still decoding or already shown. */
+    private var requestedKey: String? = null
+
+    /** Written on the main thread; the executor reads it to skip outdated requests. */
+    @Volatile
     private var requestGeneration = 0
 
     override fun onContentChanged() {
         val file = store.imageFile(slot)
         val target = targetSize()
         val key = cacheKey(file, target, store.revision())
-        if (key == loadedKey) return
-        val generation = ++requestGeneration
+        if (key == requestedKey) return
+        requestedKey = key
+        val generation = requestGeneration + 1
+        requestGeneration = generation
         executor.execute {
+            if (generation != requestGeneration) return@execute
             val decoded = decodeOrNull(file, target)
+            val decodedColors = decoded?.let { colorsOrNull(it, target) }
             mainHandler.post {
                 if (generation != requestGeneration) {
                     decoded?.recycle()
@@ -45,7 +59,7 @@ class StaticImageRenderer(
                 }
                 val previous = bitmap
                 bitmap = decoded
-                loadedKey = key
+                colors = decodedColors
                 if (previous != null && previous !== decoded) previous.recycle()
                 requestRedraw()
             }
@@ -56,19 +70,15 @@ class StaticImageRenderer(
         canvas.drawColor(EMPTY_COLOR)
         val current = bitmap
         if (current == null || current.isRecycled || surfaceWidth <= 0 || surfaceHeight <= 0) return
-        val crop = CropMath.centerCrop(current.width, current.height, surfaceWidth, surfaceHeight)
-        val matrix = android.graphics.Matrix().apply {
-            postScale(crop.scale, crop.scale)
-            postTranslate(crop.dx, crop.dy)
-        }
-        canvas.drawBitmap(current, matrix, paint)
+        canvas.drawCenterCropped(current, surfaceWidth, surfaceHeight, paint)
     }
 
     override fun release() {
-        requestGeneration++
-        loadedKey = null
+        requestGeneration += 1
+        requestedKey = null
         bitmap?.recycle()
         bitmap = null
+        colors = null
     }
 
     private fun decodeOrNull(file: File?, target: PixelSize): Bitmap? {
@@ -77,6 +87,16 @@ class StaticImageRenderer(
             decoder.decode(file, target)
         } catch (error: Exception) {
             Log.e(TAG, "Failed to decode ${file.name} for $slot", error)
+            null
+        }
+    }
+
+    private fun colorsOrNull(bitmap: Bitmap, target: PixelSize): ImageColors? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
+        return try {
+            ImageColors.of(bitmap, target)
+        } catch (error: Exception) {
+            Log.w(TAG, "No colors for $slot", error)
             null
         }
     }
@@ -97,4 +117,14 @@ class StaticImageRenderer(
         const val TAG = "StaticImageRenderer"
         const val EMPTY_COLOR = 0xFF101412.toInt()
     }
+}
+
+/** Fills [width] x [height] with [bitmap], cutting off the overflow evenly. */
+fun Canvas.drawCenterCropped(bitmap: Bitmap, width: Int, height: Int, paint: Paint) {
+    val crop = CropMath.centerCrop(bitmap.width, bitmap.height, width, height)
+    val matrix = Matrix().apply {
+        postScale(crop.scale, crop.scale)
+        postTranslate(crop.dx, crop.dy)
+    }
+    drawBitmap(bitmap, matrix, paint)
 }

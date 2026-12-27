@@ -12,7 +12,13 @@ There are no Google Play Services, Firebase, or Play Billing dependencies. Image
 2. Choose a portrait image and a landscape image. **Use one image for both** copies a single pick into both slots.
 3. Tap **Set wallpaper**. Android opens the system live-wallpaper confirm screen for this app.
 
-The copies stay in the app, so deleting the originals does not clear the wallpaper. PNG, JPEG, WebP, AVIF, and HEIC/HEIF are accepted. AVIF and HEIC only decode on Android versions that include those decoders. The bitmap is scaled down to about the screen size (long edge capped at 4096px) and drawn center-cropped, so it fills the display without stretching.
+The copies stay in the app, so deleting the originals does not clear the wallpaper. PNG, JPEG, WebP, AVIF, and HEIC/HEIF are accepted. AVIF and HEIC only decode on Android versions that include those decoders. The bitmap is scaled down until it just covers the screen, trimmed around the center if a side is still longer than 4096px, and drawn center-cropped, so it fills the display without stretching.
+
+The app also has settings for how the wallpaper works with the rest of the system:
+
+- **Dim the wallpaper**: off, in dark mode (the default), or always, with an adjustable strength. It keeps white text readable on bright images.
+- **Text color** (Android 12 and newer): automatic, white, or dark. Automatic asks for dark text when white would be unreadable on most of the visible image. The launcher and lock screen decide whether to follow it.
+- **System theme colors** (Android 12 and newer): whether they come from the portrait or the landscape image. Either way they do not change on rotation.
 
 Changing the images reloads a wallpaper that is already set. The service is direct-boot aware and reads device-protected storage, so the images are available on the lock screen.
 
@@ -25,6 +31,21 @@ JDK 21. Android SDK platform `android-37.2` and build-tools `37.0.0`.
 ```sh
 ./gradlew assembleDebug test lint assertNoGooglePlayServices
 ```
+
+### Nix
+
+The flake brings its own JDK, Android SDK, and Gradle (x86_64 Linux). Using it accepts the [Android SDK license](https://developer.android.com/studio/terms).
+
+```sh
+nix run              # build, test, and write a debug APK to the current directory
+nix flake check      # the same build plus Android lint
+nix develop          # shell for ./gradlew
+nix run .#update-deps  # after changing dependencies: rewrite nix/deps.json
+```
+
+`nix run` signs with `~/.android/debug.keystore`, creating it if needed, so later builds install over earlier ones. `nix build` leaves the APK in `result/`, signed with a throwaway key. Neither can update an installed release APK, because the signatures differ: uninstall that first, which also deletes the images stored in the app.
+
+### Release builds
 
 `assembleRelease` requires the signing secrets below. If they are missing it fails and does not sign with the debug keystore.
 

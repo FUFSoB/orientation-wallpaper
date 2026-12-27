@@ -5,9 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.os.Build
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
+import dev.jt.orientationwallpaper.DecodePlan
+import dev.jt.orientationwallpaper.DecodeTargets
 import dev.jt.orientationwallpaper.ExifOrientations
 import dev.jt.orientationwallpaper.PixelSize
 import dev.jt.orientationwallpaper.SampleSize
@@ -19,8 +22,8 @@ import java.io.IOException
  *
  * API 28 and newer use [ImageDecoder], which applies EXIF orientation itself.
  * Older releases (and any file ImageDecoder refuses) go through [BitmapFactory]
- * plus [ExifInterface]. Either path subsamples so a camera original is not
- * decoded at full resolution.
+ * plus [ExifInterface]. Both follow a [DecodePlan], so the returned bitmap is
+ * bounded whatever the shape of the source.
  */
 class WallpaperBitmapDecoder {
     fun decode(file: File, target: PixelSize): Bitmap {
@@ -65,16 +68,13 @@ class WallpaperBitmapDecoder {
         val source = ImageDecoder.createSource(file)
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val sample = SampleSize.forOriented(
-                srcWidth = info.size.width,
-                srcHeight = info.size.height,
-                reqWidth = target.width,
-                reqHeight = target.height,
-                swapsAxes = false,
-            ) * extraSample
-            decoder.setTargetSize(
-                (info.size.width / sample).coerceAtLeast(1),
-                (info.size.height / sample).coerceAtLeast(1),
+            val plan = planFor(info.size.width, info.size.height, target, extraSample)
+            decoder.setTargetSize(plan.scaledWidth, plan.scaledHeight)
+            decoder.crop = Rect(
+                plan.cropLeft,
+                plan.cropTop,
+                plan.cropLeft + plan.cropWidth,
+                plan.cropTop + plan.cropHeight,
             )
         }
     }
@@ -86,21 +86,55 @@ class WallpaperBitmapDecoder {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw IOException("Could not read ${file.name}")
         }
+        val swapsAxes = ExifOrientations.swapsAxes(orientation)
+        val plan = planFor(
+            srcWidth = if (swapsAxes) bounds.outHeight else bounds.outWidth,
+            srcHeight = if (swapsAxes) bounds.outWidth else bounds.outHeight,
+            target = target,
+            extraSample = extraSample,
+        )
         val sample = SampleSize.forOriented(
             srcWidth = bounds.outWidth,
             srcHeight = bounds.outHeight,
-            reqWidth = target.width,
-            reqHeight = target.height,
-            swapsAxes = ExifOrientations.swapsAxes(orientation),
-        ) * extraSample
+            reqWidth = plan.scaledWidth,
+            reqHeight = plan.scaledHeight,
+            swapsAxes = swapsAxes,
+        )
         val options = BitmapFactory.Options().apply {
-            inSampleSize = sample.coerceAtLeast(1)
+            inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inScaled = false
         }
         val decoded = BitmapFactory.decodeFile(file.absolutePath, options)
             ?: throw IOException("Could not decode ${file.name}")
-        return applyExif(decoded, orientation)
+        return applyPlan(applyExif(decoded, orientation), plan)
+    }
+
+    /** [extraSample] shrinks the result further after an out-of-memory failure. */
+    private fun planFor(srcWidth: Int, srcHeight: Int, target: PixelSize, extraSample: Int): DecodePlan {
+        return DecodePlan.cover(
+            srcWidth = srcWidth,
+            srcHeight = srcHeight,
+            target = PixelSize(target.width / extraSample, target.height / extraSample),
+            maxEdge = DecodeTargets.MAX_EDGE / extraSample,
+        )
+    }
+
+    /** Finishes the scale that power-of-two sampling left over, and crops. */
+    private fun applyPlan(bitmap: Bitmap, plan: DecodePlan): Bitmap {
+        if (bitmap.width == plan.cropWidth && bitmap.height == plan.cropHeight) return bitmap
+        val sampledX = bitmap.width / plan.scaledWidth.toFloat()
+        val sampledY = bitmap.height / plan.scaledHeight.toFloat()
+        val left = (plan.cropLeft * sampledX).toInt().coerceIn(0, bitmap.width - 1)
+        val top = (plan.cropTop * sampledY).toInt().coerceIn(0, bitmap.height - 1)
+        val width = (plan.cropWidth * sampledX).toInt().coerceIn(1, bitmap.width - left)
+        val height = (plan.cropHeight * sampledY).toInt().coerceIn(1, bitmap.height - top)
+        val matrix = Matrix().apply {
+            setScale(plan.cropWidth / width.toFloat(), plan.cropHeight / height.toFloat())
+        }
+        val fitted = Bitmap.createBitmap(bitmap, left, top, width, height, matrix, true)
+        if (fitted != bitmap) bitmap.recycle()
+        return fitted
     }
 
     private fun readExifOrientation(file: File): Int {

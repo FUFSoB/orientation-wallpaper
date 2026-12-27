@@ -1,5 +1,9 @@
 package dev.jt.orientationwallpaper.wallpaper
 
+import android.app.WallpaperColors
+import android.content.ComponentCallbacks
+import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -9,10 +13,13 @@ import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
+import androidx.annotation.RequiresApi
 import dev.jt.orientationwallpaper.DecodeTargets
+import dev.jt.orientationwallpaper.WallpaperSettings
 import dev.jt.orientationwallpaper.WallpaperSlot
 import dev.jt.orientationwallpaper.WallpaperStore
 import dev.jt.orientationwallpaper.data.DisplaySizes
+import dev.jt.orientationwallpaper.data.ReportedColors
 import dev.jt.orientationwallpaper.data.WallpaperLocations
 import dev.jt.orientationwallpaper.displaySizeChanged
 import dev.jt.orientationwallpaper.shouldListenForDisplayChanges
@@ -49,6 +56,9 @@ class OrientationWallpaperService : WallpaperService() {
         private var visible = false
         private var destroyed = false
         private var listeningForDisplay = false
+        private var drawnStyle: Style? = null
+        private var reportedColors: WallpaperColors? = null
+        private var reportedFrom: List<Any>? = null
         private val displayManager = applicationContext.getSystemService(DisplayManager::class.java)
         private val displayListener = object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) = onDisplayMetricsChanged()
@@ -57,6 +67,22 @@ class OrientationWallpaperService : WallpaperService() {
 
             override fun onDisplayChanged(displayId: Int) = onDisplayMetricsChanged()
         }
+
+        /**
+         * The display context can learn about a rotation after [displayListener]
+         * fires, so its own configuration change triggers a second look. Dark
+         * mode is only announced here.
+         */
+        private val configurationListener = object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                onDisplayMetricsChanged()
+                redrawIfStyleChanged()
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() = Unit
+        }
+        private var configurationSource: Context? = null
 
         private val renderers: Map<WallpaperSlot, OrientationRenderer> = WallpaperSlot.entries.associateWith { slot ->
             StaticImageRenderer(
@@ -74,6 +100,9 @@ class OrientationWallpaperService : WallpaperService() {
             super.onCreate(surfaceHolder)
             setOffsetNotificationsEnabled(false)
             directory.mkdirs()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isPreview) {
+                reportedColors = ReportedColors(applicationContext).load()
+            }
             refreshDisplay()
             observer.startWatching()
         }
@@ -136,9 +165,14 @@ class OrientationWallpaperService : WallpaperService() {
             val manager = displayManager ?: return
             if (shouldListen) {
                 manager.registerDisplayListener(displayListener, mainHandler)
+                configurationSource = ownDisplayContext().also {
+                    it.registerComponentCallbacks(configurationListener)
+                }
                 listeningForDisplay = true
             } else {
                 manager.unregisterDisplayListener(displayListener)
+                configurationSource?.unregisterComponentCallbacks(configurationListener)
+                configurationSource = null
                 listeningForDisplay = false
             }
         }
@@ -147,7 +181,19 @@ class OrientationWallpaperService : WallpaperService() {
             if (destroyed) return
             if (visible || isPreview) {
                 renderers.values.forEach { it.onContentChanged() }
+                redrawIfStyleChanged()
             }
+        }
+
+        private fun redrawIfStyleChanged() {
+            if (currentStyle() != drawnStyle) requestRedraw()
+        }
+
+        private fun currentStyle(): Style {
+            val uiMode = ownDisplayContext().resources.configuration.uiMode
+            val night = uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            val settings = store.settings()
+            return Style(settings, settings.dimAlpha(nightMode = night))
         }
 
         private fun requestRedraw() {
@@ -164,9 +210,35 @@ class OrientationWallpaperService : WallpaperService() {
         )
 
         private fun refreshDisplay() {
-            val size = DisplaySizes.pixels(applicationContext)
+            val size = DisplaySizes.pixels(ownDisplayContext())
             displayWidth = size.width
             displayHeight = size.height
+        }
+
+        /** The display this engine draws on, which need not be the default one. */
+        private fun ownDisplayContext(): Context {
+            val own = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) displayContext else null
+            return own ?: applicationContext
+        }
+
+        /** The system asks through this, both on its own and after [notifyColorsChanged]. */
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        override fun onComputeColors(): WallpaperColors? = reportedColors
+
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        private fun reportColors(slot: WallpaperSlot, style: Style) {
+            val shown = renderers.getValue(slot).colors ?: return
+            val themeSource = renderers.getValue(style.settings.themeSource).colors ?: shown
+            val from = listOf(shown, themeSource, style)
+            if (from == reportedFrom) return
+            reportedFrom = from
+            val colors = shown.toReport(style.dimAlpha, style.settings.textColor, themeSource)
+            if (colors == reportedColors) return
+            reportedColors = colors
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isPreview) {
+                ReportedColors(applicationContext).save(colors)
+            }
+            notifyColorsChanged()
         }
 
         private fun drawFrame() {
@@ -181,6 +253,10 @@ class OrientationWallpaperService : WallpaperService() {
                 refreshDisplay()
                 val slot = wallpaperSlot(displayWidth, displayHeight, width, height)
                 renderers.getValue(slot).draw(canvas, width, height)
+                val style = currentStyle()
+                if (style.dimAlpha > 0) canvas.drawDim(style.dimAlpha)
+                drawnStyle = style
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) reportColors(slot, style)
             } catch (error: Exception) {
                 Log.e(TAG, "draw failed", error)
             } finally {
@@ -194,6 +270,9 @@ class OrientationWallpaperService : WallpaperService() {
             }
         }
     }
+
+    /** Everything besides the image that decides what a frame looks like. */
+    private data class Style(val settings: WallpaperSettings, val dimAlpha: Int)
 
     private companion object {
         const val TAG = "OrientWallpaper"

@@ -27,6 +27,14 @@ class WallpaperStore(val directory: File) {
 
     fun revision(): Long = synchronized(lock) { readState().revision }
 
+    fun settings(): WallpaperSettings = synchronized(lock) { readState().settings }
+
+    /** Leaves the revision alone: the images are the same, so nothing is decoded again. */
+    fun updateSettings(change: (WallpaperSettings) -> WallpaperSettings) = synchronized(lock) {
+        val state = readState()
+        writeState(state.copy(settings = change(state.settings)))
+    }
+
     fun imageFile(slot: WallpaperSlot): File? = synchronized(lock) {
         val name = readState().name(slot) ?: return null
         if (!isSafeName(name)) return null
@@ -49,23 +57,18 @@ class WallpaperStore(val directory: File) {
 
     fun commit(slot: WallpaperSlot, staged: StagedWallpaper): ImageFormat = synchronized(lock) {
         val dest = publish(staged.file, fileName(slot, staged.format))
-        deleteSiblings(slot, keep = dest.name)
+        // State first: if the process dies in between, it still names a file that exists.
         writeState(readState().with(slot, dest.name).bump())
+        deleteSiblings(slot, keep = dest.name)
         staged.format
     }
 
     fun commitBoth(staged: StagedWallpaper): ImageFormat = synchronized(lock) {
         val portrait = publish(staged.file, fileName(WallpaperSlot.PORTRAIT, staged.format))
         val landscape = publish(staged.file, fileName(WallpaperSlot.LANDSCAPE, staged.format))
+        writeState(readState().copy(portrait = portrait.name, landscape = landscape.name).bump())
         deleteSiblings(WallpaperSlot.PORTRAIT, keep = portrait.name)
         deleteSiblings(WallpaperSlot.LANDSCAPE, keep = landscape.name)
-        writeState(
-            WallpaperState(
-                revision = readState().revision + 1,
-                portrait = portrait.name,
-                landscape = landscape.name,
-            ),
-        )
         staged.format
     }
 
@@ -92,8 +95,8 @@ class WallpaperStore(val directory: File) {
     }
 
     fun clear(slot: WallpaperSlot) = synchronized(lock) {
-        deleteSiblings(slot, keep = null)
         writeState(readState().with(slot, null).bump())
+        deleteSiblings(slot, keep = null)
     }
 
     private fun stageFile(input: InputStream): File {
@@ -142,7 +145,7 @@ class WallpaperStore(val directory: File) {
 
     private fun readState(): WallpaperState {
         val file = File(directory, STATE_FILE)
-        if (!file.isFile) return WallpaperState(revision = 0, portrait = null, landscape = null)
+        if (!file.isFile) return WallpaperState()
         return try {
             val properties = Properties()
             file.inputStream().use { properties.load(it) }
@@ -150,16 +153,37 @@ class WallpaperStore(val directory: File) {
                 revision = properties.getProperty("revision")?.toLongOrNull() ?: 0L,
                 portrait = properties.getProperty("portrait"),
                 landscape = properties.getProperty("landscape"),
+                settings = readSettings(properties),
             )
         } catch (error: IOException) {
-            WallpaperState(revision = 0, portrait = null, landscape = null)
+            WallpaperState()
         }
+    }
+
+    /** Anything missing or unknown falls back to its default. */
+    private fun readSettings(properties: Properties): WallpaperSettings {
+        val defaults = WallpaperSettings()
+        return WallpaperSettings(
+            dimMode = properties.enum("dimMode", defaults.dimMode),
+            dimPercent = properties.getProperty("dimPercent")?.toIntOrNull() ?: defaults.dimPercent,
+            textColor = properties.enum("textColor", defaults.textColor),
+            themeSource = properties.enum("themeSource", defaults.themeSource),
+        )
+    }
+
+    private inline fun <reified T : Enum<T>> Properties.enum(key: String, default: T): T {
+        val name = getProperty(key)
+        return enumValues<T>().firstOrNull { it.name == name } ?: default
     }
 
     private fun writeState(state: WallpaperState) {
         directory.mkdirs()
         val properties = Properties()
         properties.setProperty("revision", state.revision.toString())
+        properties.setProperty("dimMode", state.settings.dimMode.name)
+        properties.setProperty("dimPercent", state.settings.dimPercent.toString())
+        properties.setProperty("textColor", state.settings.textColor.name)
+        properties.setProperty("themeSource", state.settings.themeSource.name)
         state.portrait?.let { properties.setProperty("portrait", it) }
         state.landscape?.let { properties.setProperty("landscape", it) }
         val temp = File(directory, ".$STATE_FILE.new")
@@ -181,9 +205,10 @@ class WallpaperStore(val directory: File) {
     }
 
     private data class WallpaperState(
-        val revision: Long,
-        val portrait: String?,
-        val landscape: String?,
+        val revision: Long = 0,
+        val portrait: String? = null,
+        val landscape: String? = null,
+        val settings: WallpaperSettings = WallpaperSettings(),
     ) {
         fun name(slot: WallpaperSlot): String? = when (slot) {
             WallpaperSlot.PORTRAIT -> portrait

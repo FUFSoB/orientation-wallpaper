@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import dev.jt.orientationwallpaper.ImageFormats
 import dev.jt.orientationwallpaper.PixelSize
 import dev.jt.orientationwallpaper.UnsupportedImageFormatException
+import dev.jt.orientationwallpaper.WallpaperSettings
 import dev.jt.orientationwallpaper.WallpaperSlot
 import dev.jt.orientationwallpaper.WallpaperStore
 import dev.jt.orientationwallpaper.data.WallpaperLocations
@@ -45,6 +46,7 @@ data class SlotUi(
 data class WallpaperUiState(
     val portrait: SlotUi = SlotUi(),
     val landscape: SlotUi = SlotUi(),
+    val settings: WallpaperSettings = WallpaperSettings(),
     val busy: Boolean = false,
     val message: UserMessage? = null,
 ) {
@@ -71,6 +73,22 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
                 ui.update { it.copy(busy = true, message = null) }
                 val message = withContext(Dispatchers.IO) { importBlocking(target, uri) }
                 publish(message)
+            }
+        }
+    }
+
+    fun updateSettings(change: (WallpaperSettings) -> WallpaperSettings) {
+        viewModelScope.launch {
+            gate.withLock {
+                val saved = withContext(Dispatchers.IO) {
+                    try {
+                        store.updateSettings(change)
+                    } catch (error: IOException) {
+                        Log.e(TAG, "saving the settings failed", error)
+                    }
+                    store.settings()
+                }
+                ui.update { it.copy(settings = saved) }
             }
         }
     }
@@ -130,9 +148,11 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
     private suspend fun publish(message: UserMessage?) {
         val portrait = withContext(Dispatchers.IO) { loadSlot(WallpaperSlot.PORTRAIT) }
         val landscape = withContext(Dispatchers.IO) { loadSlot(WallpaperSlot.LANDSCAPE) }
+        val settings = withContext(Dispatchers.IO) { store.settings() }
         ui.value = WallpaperUiState(
             portrait = portrait,
             landscape = landscape,
+            settings = settings,
             busy = false,
             message = message,
         )

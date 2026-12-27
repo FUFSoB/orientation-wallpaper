@@ -1,4 +1,6 @@
 .gradle/
+result
+result-*
 .kotlin/
 build/
 local.properties

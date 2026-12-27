@@ -13,6 +13,9 @@ import dev.jt.orientationwallpaper.WallpaperSlot
 interface OrientationRenderer {
     val slot: WallpaperSlot
 
+    /** Colors of the content [draw] shows, or null before it is loaded and on API 26. */
+    val colors: ImageColors?
+
     fun draw(canvas: Canvas, surfaceWidth: Int, surfaceHeight: Int)
 
     /** The stored image, or the size it should be decoded at, may have changed. */

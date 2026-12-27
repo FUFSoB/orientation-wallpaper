@@ -122,10 +122,11 @@ android {
         abortOnError = true
         warningsAsErrors = true
         checkReleaseBuilds = true
-        // This check calls out to Maven on every lint run and fails as soon as a
-        // newer Kotlin patch exists. Kotlin stays on the version AGP 9.5.2 bundles
+        // These checks look up the latest releases on every lint run, so an
+        // unchanged commit starts failing as soon as a dependency, AGP, or Gradle
+        // publishes one. Kotlin also has to stay on the version AGP 9.5.2 bundles
         // so the Compose compiler and the built-in Kotlin compiler match.
-        disable += "NewerVersionAvailable"
+        disable += listOf("NewerVersionAvailable", "GradleDependency", "AndroidGradlePluginVersion")
     }
 
     packaging {

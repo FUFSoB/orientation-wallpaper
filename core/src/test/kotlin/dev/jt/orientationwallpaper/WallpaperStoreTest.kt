@@ -1,10 +1,12 @@
 package dev.jt.orientationwallpaper
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,6 +94,50 @@ class WallpaperStoreTest {
         assertEquals(2L, store.revision())
         val leftovers = store.directory.listFiles()?.map { it.name }?.filter { it.startsWith("portrait.") }
         assertEquals(listOf("portrait.jpg"), leftovers)
+    }
+
+    @Test
+    fun interruptedCommitKeepsThePreviousImages() {
+        val store = newStore()
+        store.importBoth(png().inputStream())
+        // A directory in the way makes writing the state fail, as if the app had died there.
+        val blocker = File(store.directory, ".state.properties.new")
+        assertTrue(blocker.mkdir())
+        assertThrows(IOException::class.java) { store.import(WallpaperSlot.PORTRAIT, jpeg().inputStream()) }
+        assertThrows(IOException::class.java) { store.importBoth(webp().inputStream()) }
+        assertEquals("portrait.png", store.imageFile(WallpaperSlot.PORTRAIT)?.name)
+        assertEquals("landscape.png", store.imageFile(WallpaperSlot.LANDSCAPE)?.name)
+
+        assertTrue(blocker.delete())
+        store.importBoth(jpeg().inputStream())
+        val images = store.directory.listFiles()?.map { it.name }?.filter { !it.startsWith("state") }?.sorted()
+        assertEquals(listOf("landscape.jpg", "portrait.jpg"), images)
+    }
+
+    @Test
+    fun settingsSurviveNewImages() {
+        val store = newStore()
+        assertEquals(WallpaperSettings(), store.settings())
+        store.importBoth(png().inputStream())
+        assertEquals(WallpaperSettings(), store.settings())
+
+        val changed = WallpaperSettings(DimMode.ALWAYS, 60, TextColor.DARK, WallpaperSlot.LANDSCAPE)
+        store.updateSettings { changed }
+        assertEquals(1L, store.revision())
+        assertEquals("portrait.png", store.imageFile(WallpaperSlot.PORTRAIT)?.name)
+        store.import(WallpaperSlot.PORTRAIT, jpeg().inputStream())
+        store.importBoth(webp().inputStream())
+        store.clear(WallpaperSlot.PORTRAIT)
+        assertEquals(changed, WallpaperStore(store.directory).settings())
+    }
+
+    @Test
+    fun unknownSettingsFallBackToTheDefaults() {
+        val store = newStore()
+        File(store.directory, "state.properties").writeText(
+            "dimMode=SOMETIMES\ndimPercent=lots\ntextColor=\nthemeSource=LANDSCAPE\n",
+        )
+        assertEquals(WallpaperSettings(themeSource = WallpaperSlot.LANDSCAPE), store.settings())
     }
 
     @Test
